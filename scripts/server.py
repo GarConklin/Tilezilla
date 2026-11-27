@@ -354,6 +354,46 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return user
 
+    def _handle_head2head_participant(self, *, create: bool) -> None:
+        from lib.head2head_participants import (
+            ensure_guest_participant,
+            ensure_registered_participant,
+            get_guest_participant,
+            get_registered_participant,
+        )
+
+        user = verify_session_cookie(self.headers.get("Cookie", ""))
+        if user and user.get("id") is not None:
+            result = (
+                ensure_registered_participant(user["id"])
+                if create
+                else get_registered_participant(user["id"])
+            )
+        else:
+            if create:
+                payload = self._read_json_body()
+                if payload is None:
+                    return
+                guest_code = payload.get("guestCode") or payload.get("guest_code")
+            else:
+                guest_code = (parse_qs(urlparse(self.path).query or "").get("guestCode") or [""])[0]
+                if not guest_code:
+                    guest_code = (parse_qs(urlparse(self.path).query or "").get("guest_code") or [""])[0]
+            result = (
+                ensure_guest_participant(guest_code)
+                if create
+                else get_guest_participant(guest_code)
+            )
+        if result.get("ok"):
+            status = 200
+        elif result.get("error") == "not-found":
+            status = 404
+        elif result.get("error") == "db-unavailable":
+            status = 503
+        else:
+            status = 400
+        self._send_json(status, result)
+
     def _handle_get_progress(self) -> None:
         user = self._require_auth_user()
         if not user:
@@ -549,6 +589,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not user:
                 return
             self._send_json(200, example_route_status(user["id"], level_id))
+            return
+        if parsed.path == "/api/head2head/participant":
+            self._handle_head2head_participant(create=False)
             return
         if parsed.path == "/api/progress":
             self._handle_get_progress()
@@ -926,6 +969,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/progress/example-route":
             self._handle_post_example_route()
+            return
+        if parsed.path == "/api/head2head/participant":
+            self._handle_head2head_participant(create=True)
             return
         if parsed.path == "/api/progress/solve":
             self._handle_post_progress_solve()
@@ -2187,6 +2233,7 @@ def main() -> None:
         print("(Port 3000 may conflict with Docker — use PORT=8081 python scripts/server.py if you see ERR_EMPTY_RESPONSE)")
     print("Adventure path API: GET /api/adventure/path")
     print("System info API: GET /api/system-info")
+    print("Head2Headz participant API: GET/POST /api/head2head/participant")
     print("Player progress API: GET /api/progress")
     print("Daily challenge API: GET /api/daily-challenge?date=YYYY-MM-DD")
     print("Daily leaderboard API: GET /api/daily-leaderboard?date=YYYY-MM-DD")
