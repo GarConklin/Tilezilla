@@ -30,8 +30,8 @@ INSERT INTO system_info (
     extra_json
 ) VALUES (
     1,
-    '0.99.331.1',
-    '2026-11-27',
+    '0.99.315',
+    '2026-11-11',
     'Gar Conklin',
     'March 28, 2026',
     'Tilezilla',
