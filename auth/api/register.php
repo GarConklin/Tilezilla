@@ -23,12 +23,13 @@ try {
     $userId = $registerResult['user_id'];
     $conn->close();
 
-    $linkedGuestCode = null;
+    $guestManager = new GuestManager($config);
     $guestCodeInput = GuestManager::normalizeGuestCode($input['guest_code'] ?? '');
     if ($guestCodeInput) {
-        $guestManager = new GuestManager($config);
-        $linkedGuestCode = $guestManager->linkGuestToUser($userId, $guestCodeInput, 'register');
+        $guestManager->linkGuestToUser($userId, $guestCodeInput, 'register');
     }
+    $guestManager->linkHead2HeadParticipant($userId);
+    $linkedGuestCode = $guestManager->getGuestCodeForUser($userId);
 
     $responseData = [
         'success' => true,

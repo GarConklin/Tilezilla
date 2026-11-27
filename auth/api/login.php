@@ -62,15 +62,13 @@ try {
     $updateStmt->close();
     $conn->close();
 
-    $guestCode = GuestManager::normalizeGuestCode($row['guest_code'] ?? '');
+    $guestManager = new GuestManager($config);
     $guestCodeInput = GuestManager::normalizeGuestCode($input['guest_code'] ?? '');
     if ($guestCodeInput) {
-        $guestManager = new GuestManager($config);
-        $linked = $guestManager->linkGuestToUser($userId, $guestCodeInput, 'login');
-        if ($linked) {
-            $guestCode = $linked;
-        }
+        $guestManager->linkGuestToUser($userId, $guestCodeInput, 'login');
     }
+    $guestManager->linkHead2HeadParticipant($userId);
+    $guestCode = $guestManager->getGuestCodeForUser($userId);
 
     echo json_encode([
         'success' => true,

@@ -11,6 +11,7 @@ class GuestManager {
     private $conn;
     private $hasGuestCodeColumn = null;
     private $hasGuestUsersTable = null;
+    private $hasParticipantTable = null;
 
     public function __construct(array $config) {
         $this->conn = Db::connect($config);
@@ -108,7 +109,105 @@ class GuestManager {
             $linkedOnUser ? 'yes' : 'existing'
         ));
 
+        $this->linkHead2HeadParticipant($userId);
+
         return $code;
+    }
+
+    /**
+     * Point the account's stored Guest ID at its existing Head2Headz participant.
+     * Uses users.guest_code, never the guest code from the current browser.
+     * Does not create a participant, a Guest ID, or a user.
+     * Does not replace a link already stored on a different account or participant.
+     *
+     * @return int|null participant_id when linked or already linked to this account
+     */
+    public function linkHead2HeadParticipant($userId) {
+        $userId = (int)$userId;
+        if ($userId <= 0 || !$this->ensureGuestCodeColumn() || !$this->ensureParticipantTable()) {
+            return null;
+        }
+
+        $code = $this->getGuestCodeForUser($userId);
+        if (!$code) {
+            return null;
+        }
+
+        $owned = $this->participantByUserId($userId);
+        if ($owned) {
+            $ownedCode = self::normalizeGuestCode($owned['guest_code'] ?? '');
+            if ($ownedCode === $code) {
+                return (int)$owned['participant_id'];
+            }
+            return null;
+        }
+
+        $guestRow = $this->participantByGuestCode($code);
+        if (!$guestRow) {
+            return null;
+        }
+
+        $linkedUser = $guestRow['user_id'];
+        if ($linkedUser !== null && (int)$linkedUser !== $userId) {
+            return null;
+        }
+        if ($linkedUser !== null) {
+            return (int)$guestRow['participant_id'];
+        }
+
+        $participantId = (int)$guestRow['participant_id'];
+        $stmt = $this->conn->prepare(
+            'UPDATE h2h_participant
+             SET user_id = ?
+             WHERE participant_id = ? AND guest_code = ? AND user_id IS NULL'
+        );
+        if (!$stmt) {
+            error_log('GuestManager linkHead2HeadParticipant prepare failed: ' . $this->conn->error);
+            return null;
+        }
+        $stmt->bind_param('iis', $userId, $participantId, $code);
+        $ok = $stmt->execute();
+        $stmt->close();
+        if (!$ok) {
+            error_log('GuestManager linkHead2HeadParticipant execute failed: ' . $this->conn->error);
+            return null;
+        }
+
+        $updated = $this->participantByGuestCode($code);
+        if (!$updated || (int)($updated['user_id'] ?? 0) !== $userId) {
+            return null;
+        }
+        return (int)$updated['participant_id'];
+    }
+
+    private function participantByUserId($userId) {
+        $stmt = $this->conn->prepare(
+            'SELECT participant_id, guest_code, user_id
+             FROM h2h_participant WHERE user_id = ? LIMIT 1'
+        );
+        if (!$stmt) {
+            return null;
+        }
+        $stmt->bind_param('i', $userId);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return $row ?: null;
+    }
+
+    private function participantByGuestCode($guestCode) {
+        $stmt = $this->conn->prepare(
+            'SELECT participant_id, guest_code, user_id
+             FROM h2h_participant WHERE guest_code = ? LIMIT 1'
+        );
+        if (!$stmt) {
+            return null;
+        }
+        $stmt->bind_param('s', $guestCode);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return $row ?: null;
     }
 
     public function getGuestCodeForUser($userId) {
@@ -155,5 +254,19 @@ class GuestManager {
         $row = $res ? $res->fetch_assoc() : null;
         $this->hasGuestUsersTable = ((int)($row['c'] ?? 0)) > 0;
         return $this->hasGuestUsersTable;
+    }
+
+    private function ensureParticipantTable() {
+        if ($this->hasParticipantTable !== null) {
+            return $this->hasParticipantTable;
+        }
+        $db = $this->conn->real_escape_string($this->conn->query('SELECT DATABASE()')->fetch_row()[0] ?? '');
+        $res = $this->conn->query(
+            "SELECT COUNT(*) AS c FROM information_schema.TABLES
+             WHERE TABLE_SCHEMA = '{$db}' AND TABLE_NAME = 'h2h_participant'"
+        );
+        $row = $res ? $res->fetch_assoc() : null;
+        $this->hasParticipantTable = ((int)($row['c'] ?? 0)) > 0;
+        return $this->hasParticipantTable;
     }
 }

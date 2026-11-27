@@ -22,7 +22,8 @@ class Db {
             $db['host'],
             $db['username'] ?? '',
             $db['password'] ?? '',
-            $db['database']
+            $db['database'],
+            (int) ($db['port'] ?? 3306)
         );
 
         if ($conn->connect_error) {
